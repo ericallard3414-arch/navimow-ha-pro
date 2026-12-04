@@ -1,0 +1,115 @@
+diff --git a/custom_components/navimow_ha_pro/lawn_mower.py b/custom_components/navimow_ha_pro/lawn_mower.py
+--- a/custom_components/navimow_ha_pro/lawn_mower.py
++++ b/custom_components/navimow_ha_pro/lawn_mower.py
+@@ -99,14 +99,44 @@ class NavimowLawnMower(CoordinatorEntity[NavimowCoordinator], LawnMowerEntity):
+     def available(self) -> bool:
+         """Keep entity available as long as cached state exists.
+ 
+         Broker-initiated MQTT disconnects (with paho auto-reconnect) are
+         transient; the entity should not flip to unavailable during the
+         brief reconnection window.
+         """
+         if self.coordinator.get_device_state() is not None:
+             return True
+         return super().available
++
++    def _effective_status(self) -> str:
++        """Prefer the detailed raw mower state over the generic SDK state."""
++        state = self.coordinator.get_device_state()
++        if not state:
++            return "unknown"
++
++        metrics = getattr(state, "metrics", None)
++        if isinstance(metrics, dict):
++            raw_state = str(
++                metrics.get("raw_state")
++                or metrics.get("rawState")
++                or ""
++            ).strip().lower()
++            if raw_state in {
++                "ismapping",
++                "mapping",
++                "cartography",
++                "is_mapping",
++            }:
++                return "mapping"
++
++        value = getattr(state, "state", None)
++        return str(getattr(value, "value", value) or "unknown").strip().lower()
+ 
+     @property
+     def activity(self) -> LawnMowerActivity:
+         """Return the current activity of the lawn mower."""
+         state = self.coordinator.get_device_state()
+         if not state:
+             return None
+-        activity = MOWER_STATUS_TO_ACTIVITY.get(state.state)
++        effective_status = self._effective_status()
++        if effective_status == "mapping":
++            return None
++        activity = MOWER_STATUS_TO_ACTIVITY.get(effective_status)
+         if activity is None:
+             return None
+         return LawnMowerActivity(activity)
+@@ -125,6 +155,9 @@ class NavimowLawnMower(CoordinatorEntity[NavimowCoordinator], LawnMowerEntity):
+         if state.error:
+             attributes["error"] = state.error
+         if state.metrics:
+             attributes["metrics"] = state.metrics
++        effective_status = self._effective_status()
++        attributes["status"] = effective_status
++        attributes["mapping"] = effective_status == "mapping"
+         if attrs:
+             attributes["attributes"] = attrs.attributes
+         return attributes
+diff --git a/custom_components/navimow_ha_pro/sensor.py b/custom_components/navimow_ha_pro/sensor.py
+--- a/custom_components/navimow_ha_pro/sensor.py
++++ b/custom_components/navimow_ha_pro/sensor.py
+@@ -63,14 +63,29 @@ def _mapped_area(coordinator: NavimowCoordinator) -> float | None:
+ 
+ 
+ def _state_value(coordinator: NavimowCoordinator) -> str | None:
+     state = coordinator.get_device_state()
+     value = getattr(state, "state", None) if state else None
++
++    if state:
++        metrics = getattr(state, "metrics", None)
++        if isinstance(metrics, dict):
++            raw_state = str(
++                metrics.get("raw_state")
++                or metrics.get("rawState")
++                or ""
++            ).strip().lower()
++            if raw_state in {
++                "ismapping",
++                "mapping",
++                "cartography",
++                "is_mapping",
++            }:
++                return "mapping"
+ 
+     return (
+         str(getattr(value, "value", value))
+         if value is not None
+         else None
+     )
+diff --git a/custom_components/navimow_ha_pro/www/navimow-zone-dashboard-card.js b/custom_components/navimow_ha_pro/www/navimow-zone-dashboard-card.js
+--- a/custom_components/navimow_ha_pro/www/navimow-zone-dashboard-card.js
++++ b/custom_components/navimow_ha_pro/www/navimow-zone-dashboard-card.js
+@@ -536,7 +536,14 @@ class NavimowZoneDashboardCard extends HTMLElement {
+     const cam=this._entity(this.config.camera);
+     if(!cam) return;
+     const mowerTitle=this.querySelector('#mowerTitle');
+     if(mowerTitle) mowerTitle.textContent=this._mowerDisplayName(cam);
+     const battery=this._state(this.config.battery, cam.attributes.battery ?? '—');
+-    const rawStatus=String(this._state(this.config.status,this._state(this.config.mower))||'unknown').trim().toLowerCase();
++    const mowerEntity=this._entity(this.config.mower);
++    const rawMetric=String(
++      mowerEntity?.attributes?.metrics?.raw_state
++      || mowerEntity?.attributes?.metrics?.rawState
++      || ""
++    ).trim().toLowerCase();
++    const rawStatus=/^is?mapping$|^mapping$|^cartography$/.test(rawMetric)
++      ? "mapping"
++      : String(this._state(this.config.status,this._state(this.config.mower))||"unknown").trim().toLowerCase();
+     const paused=/pause/.test(rawStatus);
