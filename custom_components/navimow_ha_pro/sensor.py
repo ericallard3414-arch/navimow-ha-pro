@@ -61,8 +61,25 @@ def _mapped_area(coordinator: NavimowCoordinator) -> float | None:
 
 
 def _state_value(coordinator: NavimowCoordinator) -> str | None:
+    """Prefer the detailed mower state when the SDK reports a generic status."""
     state = coordinator.get_device_state()
     value = getattr(state, "state", None) if state else None
+
+    if state:
+        metrics = getattr(state, "metrics", None)
+        if isinstance(metrics, dict):
+            raw_state = str(
+                metrics.get("raw_state")
+                or metrics.get("rawState")
+                or ""
+            ).strip().lower()
+            if raw_state in {
+                "ismapping",
+                "mapping",
+                "cartography",
+                "is_mapping",
+            }:
+                return "mapping"
 
     return (
         str(getattr(value, "value", value))
