@@ -72,7 +72,6 @@ class NavimowLawnMower(CoordinatorEntity[NavimowCoordinator], LawnMowerEntity):
         self._device_name = device_name
         self._device_info = device_info
 
-        # 设置实体属性
         self._attr_name = device_name
         self._attr_unique_id = f"{DOMAIN}_{device_id}"
         self._attr_device_info = DeviceInfo(
@@ -86,15 +85,34 @@ class NavimowLawnMower(CoordinatorEntity[NavimowCoordinator], LawnMowerEntity):
 
     @property
     def available(self) -> bool:
-        """Keep entity available as long as cached state exists.
-
-        Broker-initiated MQTT disconnects (with paho auto-reconnect) are
-        transient; the entity should not flip to unavailable during the
-        brief reconnection window.
-        """
+        """Keep entity available as long as cached state exists."""
         if self.coordinator.get_device_state() is not None:
             return True
         return super().available
+
+    def _effective_status(self) -> str:
+        """Prefer the detailed raw mower state over the generic SDK state."""
+        state = self.coordinator.get_device_state()
+        if not state:
+            return "unknown"
+
+        metrics = getattr(state, "metrics", None)
+        if isinstance(metrics, dict):
+            raw_state = str(
+                metrics.get("raw_state")
+                or metrics.get("rawState")
+                or ""
+            ).strip().lower()
+            if raw_state in {
+                "ismapping",
+                "mapping",
+                "cartography",
+                "is_mapping",
+            }:
+                return "mapping"
+
+        value = getattr(state, "state", None)
+        return str(getattr(value, "value", value) or "unknown").strip().lower()
 
     @property
     def activity(self) -> LawnMowerActivity:
@@ -102,7 +120,12 @@ class NavimowLawnMower(CoordinatorEntity[NavimowCoordinator], LawnMowerEntity):
         state = self.coordinator.get_device_state()
         if not state:
             return None
-        activity = MOWER_STATUS_TO_ACTIVITY.get(state.state)
+
+        effective_status = self._effective_status()
+        if effective_status == "mapping":
+            return LawnMowerActivity("paused")
+
+        activity = MOWER_STATUS_TO_ACTIVITY.get(effective_status)
         if activity is None:
             return None
         return LawnMowerActivity(activity)
@@ -114,9 +137,12 @@ class NavimowLawnMower(CoordinatorEntity[NavimowCoordinator], LawnMowerEntity):
         attrs = self.coordinator.get_device_attributes()
         if not state:
             return {}
+
+        effective_status = self._effective_status()
         attributes: dict[str, Any] = {
             "battery": state.battery,
-            "status": state.state,
+            "status": effective_status,
+            "mapping": effective_status == "mapping",
         }
         if state.signal_strength is not None:
             attributes["signal_strength"] = state.signal_strength
@@ -131,37 +157,27 @@ class NavimowLawnMower(CoordinatorEntity[NavimowCoordinator], LawnMowerEntity):
         return attributes
 
     async def _async_send_command(self, command: MowerCommand, label: str) -> None:
-        """发送指令前先刷新 token，避免 token 过期导致 CODE_OAUTH_INFO_ILLEGAL。"""
         await self.coordinator._async_ensure_valid_token()
         await self._api.async_send_command(self._device_id, command)
         _LOGGER.info("%s for device %s", label, self._device_id)
         await self.coordinator.async_request_refresh()
 
     async def async_start_mowing(self) -> None:
-        """Start mowing."""
         try:
             await self._async_send_command(MowerCommand.START, "Started mowing")
         except Exception as err:
-            _LOGGER.error(
-                "Failed to start mowing for device %s: %s", self._device_id, err
-            )
+            _LOGGER.error("Failed to start mowing for device %s: %s", self._device_id, err)
             raise
 
     async def async_pause(self) -> None:
-        """Pause mowing."""
         try:
             await self._async_send_command(MowerCommand.PAUSE, "Paused mowing")
         except Exception as err:
-            _LOGGER.error(
-                "Failed to pause mowing for device %s: %s", self._device_id, err
-            )
+            _LOGGER.error("Failed to pause mowing for device %s: %s", self._device_id, err)
             raise
 
     async def async_dock(self) -> None:
-        """Dock the mower."""
         try:
-            # Explicit user intent: clear any older weather/interruption latch
-            # before the state transition so RETURN HOME is never mislabelled.
             self.coordinator.mark_manual_return_home()
             await self._async_send_command(MowerCommand.DOCK, "Docked")
         except Exception as err:
@@ -169,11 +185,8 @@ class NavimowLawnMower(CoordinatorEntity[NavimowCoordinator], LawnMowerEntity):
             raise
 
     async def async_resume(self) -> None:
-        """Resume mowing."""
         try:
             await self._async_send_command(MowerCommand.RESUME, "Resumed mowing")
         except Exception as err:
-            _LOGGER.error(
-                "Failed to resume mowing for device %s: %s", self._device_id, err
-            )
+            _LOGGER.error("Failed to resume mowing for device %s: %s", self._device_id, err)
             raise
