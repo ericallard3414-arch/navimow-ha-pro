@@ -1,6 +1,15 @@
-## Unreleased
+## 0.9.3
 
 - Fix US sign-in failing with `90060 The current app version is too low`: ask `api-passport-ore.willand.com` (the host the official app uses) first, and move on to the region's next Passport host on 90060 for both login and token refresh instead of giving up.
+- Recover from private-cloud session expiry (`401903`) by refreshing and retrying once, and report the actual error after a failed retry.
+- Correct the integration manifest version to `0.9.3`.
+
+## 0.9.2
+
+- Use Home Assistant native translation keys for entity names and services while preserving entity IDs and controls (#43).
+
+## 0.9.1
+
 - Send X-series cutting heights to the mower as numeric millimetres, not just quarter-inch decks. A metric X450 parsed the hexadecimal text as decimal: 80 mm became 50 mm, and 55 mm (`"37"`) was silently ignored.
 
 ## 0.9.0
