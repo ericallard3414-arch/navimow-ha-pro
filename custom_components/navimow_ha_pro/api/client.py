@@ -40,6 +40,7 @@ AUTH_ERROR_CODES = {
     401900,  # token empty
     401901,
     401902,
+    401903,  # session expired
     401905,  # incorrect user information
     1005,  # logged in from another device
 }
@@ -389,7 +390,8 @@ class NavimowCloudClient:
                 self._reauth()
                 body = self._auth_body(extra)
                 result = self._raw(path, body)
-                if isinstance(result, dict) and result.get("code") == CODE_OK:
+                code = result.get("code") if isinstance(result, dict) else None
+                if code == CODE_OK:
                     return result.get("data")
 
             desc = str(result.get("desc", "")) if isinstance(result, dict) else str(result)
